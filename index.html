@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CRM FMS</title>
 <style>
-  :root{--brand:#4b1131;--brand2:#6d1b47;--line:#dfe2e8;--ok:#1f7a4d;--bad:#c0392b;--warn:#b7791f}
+  :root{--brand:#4b1131;--brand2:#6d1b47;--line:#dfe2e8;--ok:#1f7a4d;--bad:#c0392b}
   *{box-sizing:border-box}
   body{font:12px/1.35 "Segoe UI",system-ui,Arial,sans-serif;margin:0;padding:10px;background:#f3f4f7;color:#1c1f23}
   .top{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
@@ -14,6 +14,7 @@
   input,select,button,textarea{font:inherit;padding:4px 7px;border:1px solid #c9ced8;border-radius:5px;background:#fff}
   button{cursor:pointer;background:var(--brand);color:#fff;border-color:var(--brand)}
   button:hover{background:var(--brand2)}
+  button:disabled{opacity:.6;cursor:wait}
   button.ghost{background:#fff;color:var(--brand)}
   button.ghost:hover{background:#f6e9f0}
   button.on{background:#1f7a4d;color:#fff;border-color:#1f7a4d}
@@ -120,6 +121,8 @@ const db = supabase.createClient(
   "https://mjpykdnwgkxacpafkmct.supabase.co",
   "sb_publishable_aBpmJIhzUUMlxoTv8MKWuw_DFYgpL0N"
 );
+// Apps Script ka /exec wala Web App URL yahan paste karein
+const SYNC_URL = "";
 const TABLE = "crm_followup";
 const STATUSES = ["PYMN PENDING", "ITEM PARTIALLY", "PROCESSING"];
 
@@ -233,11 +236,13 @@ async function update(r, patch) {
   }
   render();
 }
-function flash(t) { $("msg").textContent = t; setTimeout(() => { if ($("msg").textContent === t) $("msg").textContent = ""; }, 4000); }
+function flash(t) { $("msg").textContent = t; setTimeout(() => { if ($("msg").textContent === t) $("msg").textContent = ""; }, 6000); }
 
 function render() {
   const f = $("filter").value, q = $("search").value.toLowerCase();
-  const list = rows.filter(r => (mode === "paid") === (r.comp_status === PAID) && (!f || r.status === f) &&
+  const list = rows.filter(r => (mode === "paid") === (r.comp_status === PAID) &&
+    // Baaki list mein sirf teeno pending status; DONE yahan nahi dikhega
+    (mode === "paid" || STATUSES.includes(r.status)) && (!f || r.status === f) &&
     [r.bill_no, r.order_no, r.client, r.contact, r.remarks].join(" ").toLowerCase().includes(q));
   // Bill date ke hisab se sort: ek mahine ki saari bills saath, phir agla mahina
   const dir = $("sort").value === "desc" ? -1 : 1;
@@ -298,7 +303,8 @@ function render() {
   }));
 
   const alive = rows.filter(r => !r.deleted);
-  const paidN = alive.filter(r => r.comp_status === PAID).length, openN = alive.length - paidN;
+  const paidN = alive.filter(r => r.comp_status === PAID).length;
+  const openN = alive.filter(r => r.comp_status !== PAID && STATUSES.includes(r.status)).length;
   $("paidBtn").textContent = mode === "paid" ? "← Baaki bills (" + openN + ")" : "✔ Full Payment (" + paidN + ")";
   $("paidBtn").className = mode === "paid" ? "on" : "ghost";
   $("appTitle").textContent = mode === "paid" ? "CRM FMS · Full Payment" : "CRM FMS";
@@ -325,10 +331,10 @@ async function load() {
   const all = [];
   for (let from = 0; ; from += 1000) {
     let q = db.from(TABLE).select("*")
-      .or(`status.in.(${STATUSES.map(s => '"' + s + '"').join(",")}),comp_status.eq.${PAID}`);
+      .or(`status.in.(${STATUSES.map(s => '"' + s + '"').join(",")}),comp_status.eq."${PAID}"`);
     if (!$("showDel").checked) q = q.eq("deleted", false);
     const { data, error } = await q.order("id").range(from, from + 999);
-    if (error) { $("msg").textContent = "Error: " + error.message; return; }
+    if (error) { $("msg").textContent = "Error: " + error.message; return false; }
     all.push(...data);
     if (data.length < 1000) break;
   }
@@ -337,6 +343,30 @@ async function load() {
   // Party days khali ho to company ke hisab se bhar dein
   all.forEach(r => { if (!r.party_days && r.client) r.party_days = PARTY_DAYS[r.client.trim().toLowerCase()] ?? r.party_days; });
   rows = all; $("msg").textContent = ""; render();
+  return true;
+}
+
+// Sheet se naye bill laata hai, phir list reload karta hai
+async function refresh() {
+  const btn = $("refresh");
+  if (btn.disabled) return;
+  btn.disabled = true; btn.textContent = "Syncing...";
+  let note = "";
+  try {
+    if (!SYNC_URL) note = "List reload hui. Sheet sync ke liye SYNC_URL bharein.";
+    else {
+      const { data } = await db.auth.getSession();
+      if (!data.session) throw new Error("dobara login karein");
+      const res = await fetch(SYNC_URL, { method: "POST", body: data.session.access_token });
+      const out = await res.json();
+      if (out.error) throw new Error(out.error);
+      note = out.added + " naye bill aaye, " + out.updated + " update hue.";
+    }
+  } catch (e) {
+    note = "Sheet sync nahi hua: " + e.message;
+  }
+  if (await load()) flash(note);
+  btn.disabled = false; btn.textContent = "Refresh";
 }
 
 function openEdit(r) {
@@ -373,8 +403,8 @@ $("doImport").onclick = async () => {
   const keys = COLS.map(c => c[0]);
   const records = $("pasteText").value.split(/\r?\n/).map(line => {
     const cells = line.split("\t").map(s => s.trim());
-    // Column R sheet mein hidden hai: aaya ho to hata dein
-    if (!/delivery/i.test(cells[17] || "") && /delivery/i.test(cells[18] || "")) cells.splice(17, 1);
+    // Column R sheet mein hidden hai: aaya ho to hata dein (khali delivery status wali row bhi)
+    if (cells.length > keys.length || (!/delivery/i.test(cells[17] || "") && /delivery/i.test(cells[18] || ""))) cells.splice(17, 1);
     const rec = {};
     keys.forEach((k, i) => {
       if (COLS[i][2] === "calc") return;
@@ -384,7 +414,7 @@ $("doImport").onclick = async () => {
   }).filter(r => r.bill_no && STATUSES.includes(r.status));
   if (!records.length) return alert("Koi PYMN PENDING / ITEM PARTIALLY / PROCESSING row nahi mili. Column A se copy karein.");
   const unique = [...new Map(records.map(r => [r.bill_no, r])).values()];
-  // Maujooda bill: sirf khali fields bharein, bhari hui value na badlein
+  // Maujooda bill: status sheet se, baaki sirf khali fields bharein
   const old = new Map();
   for (let from = 0; ; from += 1000) {
     const { data, error } = await db.from(TABLE).select("*").order("id").range(from, from + 999);
@@ -394,7 +424,7 @@ $("doImport").onclick = async () => {
   }
   const merged = unique.map(r => {
     const o = old.get(r.bill_no);
-    return Object.fromEntries(Object.keys(r).map(k => [k, o?.[k] ?? r[k]]));
+    return Object.fromEntries(Object.keys(r).map(k => [k, k === "status" ? r[k] : o?.[k] ?? r[k]]));
   });
   const { error } = await db.from(TABLE).upsert(merged, { onConflict: "bill_no" });
   if (error) return alert("Import error: " + error.message);
@@ -418,7 +448,7 @@ $("login").onsubmit = async e => {
   if (error) $("msg").textContent = "Login failed: " + error.message; else { $("msg").textContent = ""; show(true); }
 };
 $("logout").onclick = async () => { await db.auth.signOut(); show(false); };
-$("refresh").onclick = load;
+$("refresh").onclick = refresh;
 $("add").onclick = () => openEdit(null);
 $("pasteBtn").onclick = () => $("pasteDlg").showModal();
 $("closePaste").onclick = () => $("pasteDlg").close();
@@ -428,6 +458,7 @@ $("paidBtn").onclick = () => { mode = mode === "paid" ? "open" : "paid"; render(
 $("showDel").onchange = load;
 $("exportBtn").onclick = exportCsv;
 $("search").oninput = render;
+// Har 5 minute mein apne aap reload (typing ke beech nahi)
 setInterval(() => {
   const busy = document.activeElement && document.activeElement.closest("table, dialog");
   if (!$("app").hidden && !busy && !document.querySelector("dialog[open]")) load();
