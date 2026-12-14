@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRM FMS</title>
+<style>
+  :root{--brand:#4b1131;--brand2:#6d1b47;--line:#dfe2e8;--ok:#1f7a4d;--bad:#c0392b;--warn:#b7791f}
+  *{box-sizing:border-box}
+  body{font:12px/1.35 "Segoe UI",system-ui,Arial,sans-serif;margin:0;padding:10px;background:#f3f4f7;color:#1c1f23}
+  .top{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  .bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  h1{font-size:16px;margin:0 10px 0 0;color:var(--brand);letter-spacing:.2px}
+  input,select,button,textarea{font:inherit;padding:4px 7px;border:1px solid #c9ced8;border-radius:5px;background:#fff}
+  button{cursor:pointer;background:var(--brand);color:#fff;border-color:var(--brand)}
+  button:hover{background:var(--brand2)}
+  button.ghost{background:#fff;color:var(--brand)}
+  button.ghost:hover{background:#f6e9f0}
+  button.on{background:#1f7a4d;color:#fff;border-color:#1f7a4d}
+  button.on:hover{background:#176a3f}
+  button.danger{background:#fff;color:var(--bad);border-color:#e3b4ae}
+  button.danger:hover{background:#fdeceb}
+  .sum{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+  .pill{background:#f6e9f0;color:var(--brand);border-radius:999px;padding:3px 10px;font-weight:600}
+  .chk{display:flex;gap:4px;align-items:center;color:#555;cursor:pointer}
+  .chk input{padding:0}
+  #msg{padding:6px 2px;color:#8a4b00}
+  .wrap{overflow:auto;height:calc(100vh - 104px);background:#fff;border:1px solid var(--line);border-radius:8px}
+  table{border-collapse:separate;border-spacing:0;white-space:nowrap}
+  th,td{border-bottom:1px solid #eceef2;border-right:1px solid #eceef2;padding:3px 6px;text-align:center;height:28px}
+  th{position:sticky;top:0;z-index:2;background:var(--brand);color:#fff;white-space:normal;min-width:70px;font-weight:600;padding:6px;line-height:1.2}
+  tbody td{background:#fff}
+  tbody tr:nth-child(even) td{background:#fafbfc}
+  tbody tr:hover td{background:#fdf3f8}
+  th.c1,td.c1{position:sticky;left:0;min-width:128px;max-width:128px}
+  th.c2,td.c2{position:sticky;left:128px;min-width:136px;text-align:left;box-shadow:2px 0 3px -1px rgba(0,0,0,.18)}
+  td.c1,td.c2{z-index:1}
+  th.c1,th.c2{z-index:4}
+  td.c2{font-weight:600}
+  td input,td select{border:1px solid transparent;background:#f1f8ee;width:112px;border-radius:4px;padding:2px 4px}
+  td select{width:152px}
+  td input:hover,td select:hover{border-color:#b8c7b0}
+  td input:focus,td select:focus{outline:2px solid #c7a3b6;background:#fff}
+  td input[type=number]{width:104px;text-align:right}
+  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  td.client{text-align:left;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+  td.log{white-space:pre-line;text-align:left;font-size:11px;min-width:160px}
+  .chip{display:inline-block;padding:1px 9px;border-radius:999px;font-weight:600;font-size:11px;background:#eee}
+  .chip.PYMN{background:#fdf0d5;color:#8a5a00}.chip.ITEM{background:#e3f0ff;color:#1b4f8f}
+  .chip.PROC{background:#efe3fb;color:#5b2a8a}.chip.DONE{background:#e1f5ea;color:#1f7a4d}
+  select.ok,td select.ok{background:#dff3e6;color:#176a3f}
+  select.bad,td select.bad{background:#fde3e0;color:#a52a1d}
+  select.warn,td select.warn{background:#fff1d6;color:#8a5a00}
+  .nil{color:var(--ok);font-weight:700}
+  .due{color:var(--bad);font-weight:600}
+  tr.gone td{opacity:.5}
+  tr.gone td.c1{opacity:1}
+  tr.gone td.c2{text-decoration:line-through}
+  dialog{width:min(820px,94vw);border:0;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:16px}
+  dialog::backdrop{background:rgba(0,0,0,.35)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin:8px 0 12px}
+  .grid label{display:flex;flex-direction:column;gap:3px;font-weight:600;color:#444}
+  .grid input,.grid select{width:100%}
+  textarea{width:100%;height:180px;margin:6px 0}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<form id="login" class="bar">
+  <h1>CRM FMS</h1>
+  <input id="email" type="email" placeholder="Email" required>
+  <input id="password" type="password" placeholder="Password" required>
+  <button>Login</button>
+</form>
+
+<div id="app" hidden>
+  <div class="top"><div class="bar">
+    <h1 id="appTitle">CRM FMS</h1>
+    <button id="paidBtn" class="ghost">✔ Full Payment</button>
+    <select id="filter">
+      <option value="">PYMN PENDING + ITEM PARTIALLY + PROCESSING</option>
+      <option>PYMN PENDING</option>
+      <option>ITEM PARTIALLY</option>
+      <option>PROCESSING</option>
+    </select>
+    <select id="sort">
+      <option value="asc">Bill date: purani pehle</option>
+      <option value="desc">Bill date: nayi pehle</option>
+    </select>
+    <input id="search" placeholder="Search bill, company, PO...">
+    <label class="chk"><input type="checkbox" id="showDel"> Deleted bhi dikhao</label>
+    <button id="add">+ New</button>
+    <button id="pasteBtn" class="ghost">Sheet se paste</button>
+    <button id="exportBtn" class="ghost">Export CSV</button>
+    <button id="refresh" class="ghost">Refresh</button>
+    <button id="logout" class="ghost">Logout</button>
+    <div id="count" class="sum"></div>
+  </div></div>
+  <div class="wrap"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+</div>
+<div id="msg"></div>
+
+<dialog id="editDlg">
+  <form id="editForm" method="dialog">
+    <div class="grid" id="fields"></div>
+    <button value="save">Save</button>
+    <button value="cancel" formnovalidate>Cancel</button>
+  </form>
+</dialog>
+
+<dialog id="pasteDlg">
+  <p>Google Sheet mein data wali rows (column A se AH tak, bina heading) copy karke yahan paste karein.</p>
+  <textarea id="pasteText"></textarea>
+  <div class="bar"><button id="doImport">Import</button><button id="closePaste">Cancel</button></div>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const db = supabase.createClient(
+  "https://mjpykdnwgkxacpafkmct.supabase.co",
+  "sb_publishable_aBpmJIhzUUMlxoTv8MKWuw_DFYgpL0N"
+);
+const TABLE = "crm_followup";
+const STATUSES = ["PYMN PENDING", "ITEM PARTIALLY", "PROCESSING"];
+
+// [db column, heading, type] - sheet ke order mein (A se AH)
+const COLS = [
+  ["bill_no","Bill No"],["bill_date","BILL DATE"],["order_no","Order No."],["order_date","Order Date"],
+  ["client","Client / Company Name","client"],["status","PAYMENT STATUS","status"],
+  ["pay_status","Payment STATUS","pay"],["bill_date2","Bill Date","date"],["bill_amt","Bill Amount","num"],
+  ["pending","Pending Amount","calc"],["pct","Payment %","calc"],["party_days","Party wise days","text"],
+  ["contact","Contact Person","text"],["contact_details","Contact Details","text"],["remarks","Remarks","text"],
+  ["del_pln","Delivery Pln"],["del_act","Delivery Act","date"],["del_status","Delivery Status","del"],
+  ["conf_pln","Confirm Delivery Pln","calc"],["conf_act","Confirm Delivery Act","date"],
+  ["docs_pln","Delivery Docs Pln","calc"],["docs_act","Delivery Docs Act","date"],
+  ["f1_pln","1st Follow up Pln","calc"],["f1_act","1st Follow up Act","date"],
+  ["f2_pln","2nd Follow up Pln","calc"],["f2_act","2nd Follow up Act","date"],["days","Days","text"],
+  ["f3_pln","3rd Follow up Pln","calc"],["f3_act","3rd Follow up Act","date"],
+  ["recd_at","Payment Recd Date Time","log"],["recd_amt","Recd amt","num"],
+  ["comp_date","Completion Date"],["comp_status","Completion Status","comp"]
+];
+const OPTIONS = {
+  status: STATUSES.concat("DONE"),
+  pay: ["", "Payment Pending", "Payment Received"],
+  del: ["", "On Time Delivery", "Delay Delivery"],
+  comp: ["", "Hold", "Received full Payment"]
+};
+// Party ke payment days database ki "party_days" table se aate hain (Supabase > Table Editor > party_days mein nayi party jodein).
+let PARTY_DAYS = {};
+
+// Table mein seedha bharne wale columns
+const INLINE = ["pay_status","bill_date2","bill_amt","party_days","del_status","contact","contact_details","remarks","del_act","conf_act","docs_act",
+  "f1_act","f2_act","days","f3_act","recd_amt","comp_status"];
+
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+let rows = [], editing = null;
+
+const toISO = v => { const m = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/.exec(v || ""); return m ? `${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}` : ""; };
+const toDMY = v => v ? v.split("-").reverse().join("/") : null;
+const num = v => { const n = parseFloat(String(v ?? "").replace(/[,₹\s]/g, "")); return isNaN(n) ? null : n; };
+const now = () => { const d = new Date(), p = n => String(n).padStart(2,"0"); return `${p(d.getDate())}/${p(d.getMonth()+1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+
+// Pln dates working days mein: Sunday aur HOLIDAYS chhod kar (sheet jaisa).
+// Seedhe calendar din chahiye to SKIP_SUNDAY = false aur HOLIDAYS = [] karein.
+const SKIP_SUNDAY = true;
+const HOLIDAYS = ["2026-08-15"];   // aur chhutti yahan jodein "YYYY-MM-DD"
+
+function addDays(dmy, n) {
+  const iso = toISO(dmy);
+  if (!iso || !Number.isFinite(n)) return "";
+  const d = new Date(iso + "T00:00:00Z"), step = n < 0 ? -1 : 1;
+  for (let left = Math.abs(Math.round(n)); left > 0; ) {
+    d.setUTCDate(d.getUTCDate() + step);
+    if ((SKIP_SUNDAY && d.getUTCDay() === 0) || HOLIDAYS.includes(d.toISOString().slice(0, 10))) continue;
+    left--;
+  }
+  return d.toISOString().slice(0, 10).split("-").reverse().join("/");
+}
+
+function calc(r, key) {
+  if (key === "pending") {
+    if (r.bill_amt == null) return "";
+    const p = Math.round((r.bill_amt - (r.recd_amt || 0)) * 100) / 100;
+    return p <= 0 ? "Nil" : p.toFixed(2);   // pura aa gaya to Nil, kam aaya to baaki, kuch nahi to poora
+  }
+  if (key === "pct") return r.recd_amt != null && r.bill_amt ? Math.round(r.recd_amt / r.bill_amt * 100) : "";
+  const bill = r.bill_date2 || r.bill_date, days = num(r.party_days), extra = num(r.days) || 0;
+  if (key === "conf_pln") return addDays(bill, 5);
+  if (key === "docs_pln") return addDays(bill, 7);
+  if (days == null) return "";
+  if (key === "f1_pln") return addDays(bill, days - 7);
+  if (key === "f2_pln") return addDays(bill, days - 2);
+  return addDays(bill, days + extra - 2);
+}
+
+// Har amount entry ka date-time usi cell mein judta jata hai
+const addLog = (old, amt) => amt == null ? old ?? null : (old ? old + "\n" : "") + now() + " = " + amt;
+
+function control(type, value) {
+  let c;
+  if (OPTIONS[type]) {
+    c = el("select");
+    const list = OPTIONS[type].includes(value ?? "") ? OPTIONS[type] : OPTIONS[type].concat(value);
+    list.forEach(o => c.append(el("option", { value: o, textContent: o })));
+    c.value = value ?? "";
+    const paint = () => { c.className = TONE(c.value); };
+    paint(); c.addEventListener("change", paint);
+  } else if (type === "date") {
+    c = el("input", { type: "date", value: toISO(value) });
+  } else {
+    c = el("input", { type: type === "num" ? "number" : "text", value: value ?? "" });
+    if (type === "num") c.step = "any";
+  }
+  return c;
+}
+
+const TONE = v => /on time|received/i.test(v) ? "ok" : /delay/i.test(v) ? "bad" : /hold|pending/i.test(v) ? "warn" : "";
+const CHIP = { "PYMN PENDING": "PYMN", "ITEM PARTIALLY": "ITEM", "PROCESSING": "PROC", "DONE": "DONE" };
+const fmt = n => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+let view = [];
+const PAID = "Received full Payment";
+let mode = "open";   // "open" = baaki bills, "paid" = Full Payment wali bills
+
+const read = (type, c) => type === "date" ? toDMY(c.value) : type === "num" ? num(c.value) : c.value.trim() || null;
+
+async function update(r, patch) {
+  const { data, error } = await db.from(TABLE).update(patch).eq("id", r.id).select();
+  if (error || !data.length) { alert("Save nahi hua: " + (error?.message || "permission nahi hai")); }
+  else {
+    Object.assign(r, data[0]);
+    if (patch.comp_status === PAID && mode === "open") flash("Bill " + r.bill_no + " Full Payment list mein chali gayi.");
+  }
+  render();
+}
+function flash(t) { $("msg").textContent = t; setTimeout(() => { if ($("msg").textContent === t) $("msg").textContent = ""; }, 4000); }
+
+function render() {
+  const f = $("filter").value, q = $("search").value.toLowerCase();
+  const list = rows.filter(r => (mode === "paid") === (r.comp_status === PAID) && (!f || r.status === f) &&
+    [r.bill_no, r.order_no, r.client, r.contact, r.remarks].join(" ").toLowerCase().includes(q));
+  // Bill date ke hisab se sort: ek mahine ki saari bills saath, phir agla mahina
+  const dir = $("sort").value === "desc" ? -1 : 1;
+  const key = r => toISO(r.bill_date || r.bill_date2) || "9999-99-99";
+  list.sort((a, b) => dir * (key(a).localeCompare(key(b)) || String(a.bill_no).localeCompare(String(b.bill_no))));
+  view = list;
+
+  $("body").replaceChildren(...list.map(r => {
+    const tr = el("tr", { className: r.deleted ? "gone" : "" });
+    const actions = el("td", { className: "c1" });
+    if (r.deleted) {
+      actions.append(el("button", { className: "ghost", textContent: "Restore", onclick: async () => {
+        const { data, error } = await db.from(TABLE).update({ deleted: false }).eq("id", r.id).select();
+        if (error || !data.length) return alert("Restore nahi hua: " + (error?.message || "permission nahi hai"));
+        Object.assign(r, data[0]); render();
+      }}));
+    } else {
+      actions.append(
+        el("button", { className: "ghost", textContent: "Edit", onclick: () => openEdit(r) }), " ",
+        el("button", { className: "danger", textContent: "Delete", onclick: async () => {
+          if (!confirm("Bill " + r.bill_no + " list se hata dein?\n(Data Supabase mein safe rehta hai. 'Deleted bhi dikhao' se wapas la sakte hain.)")) return;
+          const { data, error } = await db.from(TABLE).update({ deleted: true }).eq("id", r.id).select();
+          if (error || !data.length) return alert("Delete nahi hua: " + (error?.message || "permission nahi hai"));
+          if ($("showDel").checked) Object.assign(r, data[0]); else rows = rows.filter(x => x !== r);
+          render();
+        }}));
+    }
+    tr.append(actions);
+    COLS.forEach(([key, , type], i) => {
+      const cls = [];
+      if (i === 0) cls.push("c2");
+      if (type === "client" || type === "log") cls.push(type);
+      if (type === "num" || key === "pending" || key === "pct") cls.push("num");
+      const td = el("td", { className: cls.join(" ") });
+      if (INLINE.includes(key) && !r.deleted) {
+        const c = control(type, r[key]);
+        c.onchange = () => {
+          const patch = { [key]: read(type, c) };
+          if (key === "recd_amt") patch.recd_at = addLog(r.recd_at, patch.recd_amt);
+          if (key === "comp_status") patch.comp_date = patch.comp_status ? now().slice(0, 10) : null;
+          update(r, patch);
+        };
+        td.append(c);
+      } else if (key === "status") {
+        td.append(el("span", { className: "chip " + (CHIP[r.status] || ""), textContent: r.status ?? "" }));
+      } else if (key === "pending") {
+        const v = calc(r, key);
+        td.textContent = v === "" || v === "Nil" ? v : fmt(Number(v));
+        if (v === "Nil") td.classList.add("nil"); else if (v !== "") td.classList.add("due");
+      } else {
+        const v = type === "calc" ? calc(r, key) : r[key] ?? "";
+        td.textContent = key === "bill_amt" && v !== "" ? fmt(Number(v)) : v;
+        td.title = td.textContent;
+      }
+      tr.append(td);
+    });
+    return tr;
+  }));
+
+  const alive = rows.filter(r => !r.deleted);
+  const paidN = alive.filter(r => r.comp_status === PAID).length, openN = alive.length - paidN;
+  $("paidBtn").textContent = mode === "paid" ? "← Baaki bills (" + openN + ")" : "✔ Full Payment (" + paidN + ")";
+  $("paidBtn").className = mode === "paid" ? "on" : "ghost";
+  $("appTitle").textContent = mode === "paid" ? "CRM FMS · Full Payment" : "CRM FMS";
+  const live = list.filter(r => !r.deleted);
+  const totBill = live.reduce((s, r) => s + (r.bill_amt || 0), 0);
+  const totPend = live.reduce((s, r) => { const p = calc(r, "pending"); return s + (p === "" || p === "Nil" ? 0 : Number(p)); }, 0);
+  $("count").replaceChildren(
+    el("span", { className: "pill", textContent: live.length + " bills" }),
+    el("span", { className: "pill", textContent: "Bill ₹ " + fmt(totBill) }),
+    el("span", { className: "pill", textContent: "Pending ₹ " + fmt(totPend) })
+  );
+}
+
+function exportCsv() {
+  const esc = v => { let t = String(v ?? ""); if (/^[=+@-]/.test(t) && isNaN(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  const head = COLS.map(c => esc(c[1])).join(",");
+  const lines = view.map(r => COLS.map(([k, , t]) => esc(t === "calc" ? calc(r, k) : r[k])).join(","));
+  const blob = new Blob(["\ufeff" + [head, ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = el("a", { href: URL.createObjectURL(blob), download: "crm-" + new Date().toISOString().slice(0, 10) + ".csv" });
+  document.body.append(a); a.click(); a.remove();
+}
+
+async function load() {
+  const all = [];
+  for (let from = 0; ; from += 1000) {
+    let q = db.from(TABLE).select("*")
+      .or(`status.in.(${STATUSES.map(s => '"' + s + '"').join(",")}),comp_status.eq.${PAID}`);
+    if (!$("showDel").checked) q = q.eq("deleted", false);
+    const { data, error } = await q.order("id").range(from, from + 999);
+    if (error) { $("msg").textContent = "Error: " + error.message; return; }
+    all.push(...data);
+    if (data.length < 1000) break;
+  }
+  const pd = await db.from("party_days").select("*");
+  if (!pd.error) PARTY_DAYS = Object.fromEntries(pd.data.map(p => [p.client.trim().toLowerCase(), p.days]));
+  // Party days khali ho to company ke hisab se bhar dein
+  all.forEach(r => { if (!r.party_days && r.client) r.party_days = PARTY_DAYS[r.client.trim().toLowerCase()] ?? r.party_days; });
+  rows = all; $("msg").textContent = ""; render();
+}
+
+function openEdit(r) {
+  editing = r;
+  $("fields").replaceChildren(...COLS.filter(c => !["calc","log"].includes(c[2]) && c[0] !== "comp_date").map(([key, title, type]) => {
+    const label = el("label", { textContent: title });
+    const c = control(type, r ? r[key] : key === "status" ? STATUSES[0] : null);
+    c.name = key;
+    if (key === "bill_no") c.required = true;
+    label.append(c);
+    return label;
+  }));
+  $("editDlg").returnValue = "";
+  $("editDlg").showModal();
+}
+
+$("editDlg").addEventListener("close", async () => {
+  if ($("editDlg").returnValue !== "save") return;
+  const patch = {};
+  COLS.filter(c => !["calc","log"].includes(c[2]) && c[0] !== "comp_date").forEach(([key, , type]) => {
+    const c = $("editForm").elements[key];
+    // Date picker khali ho par purani value text ho to use na mitayein
+    if (type === "date" && !c.value && editing?.[key] && !toISO(editing[key])) return;
+    patch[key] = read(type, c);
+  });
+  if (patch.recd_amt !== (editing?.recd_amt ?? null)) patch.recd_at = addLog(editing?.recd_at, patch.recd_amt);
+  if (patch.comp_status !== (editing?.comp_status ?? null)) patch.comp_date = patch.comp_status ? now().slice(0, 10) : null;
+  if (editing) return update(editing, patch);
+  const { error } = await db.from(TABLE).insert(patch);
+  if (error) alert("Save nahi hua: " + error.message); else load();
+});
+
+$("doImport").onclick = async () => {
+  const keys = COLS.map(c => c[0]);
+  const records = $("pasteText").value.split(/\r?\n/).map(line => {
+    const cells = line.split("\t").map(s => s.trim());
+    // Column R sheet mein hidden hai: aaya ho to hata dein
+    if (!/delivery/i.test(cells[17] || "") && /delivery/i.test(cells[18] || "")) cells.splice(17, 1);
+    const rec = {};
+    keys.forEach((k, i) => {
+      if (COLS[i][2] === "calc") return;
+      rec[k] = (k === "bill_amt" || k === "recd_amt") ? num(cells[i]) : cells[i] || null;
+    });
+    return rec;
+  }).filter(r => r.bill_no && STATUSES.includes(r.status));
+  if (!records.length) return alert("Koi PYMN PENDING / ITEM PARTIALLY / PROCESSING row nahi mili. Column A se copy karein.");
+  const unique = [...new Map(records.map(r => [r.bill_no, r])).values()];
+  // Maujooda bill: sirf khali fields bharein, bhari hui value na badlein
+  const old = new Map();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from(TABLE).select("*").order("id").range(from, from + 999);
+    if (error) return alert("Import error: " + error.message);
+    data.forEach(r => old.set(r.bill_no, r));
+    if (data.length < 1000) break;
+  }
+  const merged = unique.map(r => {
+    const o = old.get(r.bill_no);
+    return Object.fromEntries(Object.keys(r).map(k => [k, o?.[k] ?? r[k]]));
+  });
+  const { error } = await db.from(TABLE).upsert(merged, { onConflict: "bill_no" });
+  if (error) return alert("Import error: " + error.message);
+  alert(merged.length + " rows import hui.");
+  $("pasteText").value = ""; $("pasteDlg").close(); load();
+};
+
+function show(loggedIn) {
+  $("login").hidden = loggedIn;
+  $("app").hidden = !loggedIn;
+  if (loggedIn) load(); else { rows = []; $("body").replaceChildren(); }
+}
+
+const headRow = el("tr");
+["Action", ...COLS.map(c => c[1])].forEach((t, i) => headRow.append(el("th", { textContent: t, className: i === 0 ? "c1" : i === 1 ? "c2" : "" })));
+$("head").append(headRow);
+
+$("login").onsubmit = async e => {
+  e.preventDefault();
+  const { error } = await db.auth.signInWithPassword({ email: $("email").value, password: $("password").value });
+  if (error) $("msg").textContent = "Login failed: " + error.message; else { $("msg").textContent = ""; show(true); }
+};
+$("logout").onclick = async () => { await db.auth.signOut(); show(false); };
+$("refresh").onclick = load;
+$("add").onclick = () => openEdit(null);
+$("pasteBtn").onclick = () => $("pasteDlg").showModal();
+$("closePaste").onclick = () => $("pasteDlg").close();
+$("filter").onchange = render;
+$("sort").onchange = render;
+$("paidBtn").onclick = () => { mode = mode === "paid" ? "open" : "paid"; render(); };
+$("showDel").onchange = load;
+$("exportBtn").onclick = exportCsv;
+$("search").oninput = render;
+setInterval(() => {
+  const busy = document.activeElement && document.activeElement.closest("table, dialog");
+  if (!$("app").hidden && !busy && !document.querySelector("dialog[open]")) load();
+}, 5 * 60 * 1000);
+db.auth.getSession().then(({ data }) => show(!!data.session));
+</script>
+</body>
+</html>
