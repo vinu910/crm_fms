@@ -78,11 +78,10 @@
   <div class="top"><div class="bar">
     <h1 id="appTitle">CRM FMS</h1>
     <button id="paidBtn" class="ghost">✔ Full Payment</button>
-    <select id="filter">
-      <option value="">PYMN PENDING + ITEM PARTIALLY + PROCESSING</option>
-      <option>PYMN PENDING</option>
-      <option>ITEM PARTIALLY</option>
-      <option>PROCESSING</option>
+    <select id="payFilter">
+      <option value="">Payment Status</option>
+      <option value="Payment Pending">Payment Pending</option>
+      <option value="Payment Received">Payment Received</option>
     </select>
     <select id="sort">
       <option value="asc">Bill date: purani pehle</option>
@@ -130,7 +129,7 @@ const STATUSES = ["PYMN PENDING", "ITEM PARTIALLY", "PROCESSING"];
 const COLS = [
   ["bill_no","Bill No"],["bill_date","BILL DATE"],["order_no","Order No."],["order_date","Order Date"],
   ["client","Client / Company Name","client"],["status","PAYMENT STATUS","status"],
-  ["pay_status","Payment STATUS","pay"],["bill_date2","Bill Date","date"],["bill_amt","Bill Amount","num"],
+  ["pay_status","Payment STATUS","calc"],["bill_date2","Bill Date","date"],["bill_amt","Bill Amount","num"],
   ["pending","Pending Amount","calc"],["pct","Payment %","calc"],["party_days","Party wise days","text"],
   ["contact","Contact Person","text"],["contact_details","Contact Details","text"],["remarks","Remarks","text"],
   ["del_pln","Delivery Pln"],["del_act","Delivery Act","date"],["del_status","Delivery Status","del"],
@@ -142,6 +141,8 @@ const COLS = [
   ["recd_at","Payment Recd Date Time","log"],["recd_amt","Recd amt","num"],
   ["comp_date","Completion Date"],["comp_status","Completion Status","comp"]
 ];
+// Table mein chhupe hue columns (data, filter aur Edit form mein ye chalte rahenge)
+const HIDDEN_COLS = ["status"];
 const OPTIONS = {
   status: STATUSES.concat("DONE"),
   pay: ["", "Payment Pending", "Payment Received"],
@@ -152,7 +153,7 @@ const OPTIONS = {
 let PARTY_DAYS = {};
 
 // Table mein seedha bharne wale columns
-const INLINE = ["pay_status","bill_date2","bill_amt","party_days","del_status","contact","contact_details","remarks","del_act","conf_act","docs_act",
+const INLINE = ["bill_date2","bill_amt","party_days","del_status","contact","contact_details","remarks","del_act","conf_act","docs_act",
   "f1_act","f2_act","days","f3_act","recd_amt","comp_status"];
 
 const $ = id => document.getElementById(id);
@@ -188,6 +189,8 @@ function calc(r, key) {
     return p <= 0 ? "Nil" : p.toFixed(2);   // pura aa gaya to Nil, kam aaya to baaki, kuch nahi to poora
   }
   if (key === "pct") return r.recd_amt != null && r.bill_amt ? Math.round(r.recd_amt / r.bill_amt * 100) : "";
+  // Pending Amount mein paise baaki = Payment Pending, Nil = Payment Received
+  if (key === "pay_status") { const p = calc(r, "pending"); return p === "" ? "" : p === "Nil" ? "Payment Received" : "Payment Pending"; }
   const bill = r.bill_date2 || r.bill_date, days = num(r.party_days), extra = num(r.days) || 0;
   if (key === "conf_pln") return addDays(bill, 5);
   if (key === "docs_pln") return addDays(bill, 7);
@@ -239,10 +242,11 @@ async function update(r, patch) {
 function flash(t) { $("msg").textContent = t; setTimeout(() => { if ($("msg").textContent === t) $("msg").textContent = ""; }, 6000); }
 
 function render() {
-  const f = $("filter").value, q = $("search").value.toLowerCase();
+  const pf = $("payFilter").value, q = $("search").value.toLowerCase();
   const list = rows.filter(r => (mode === "paid") === (r.comp_status === PAID) &&
     // Baaki list mein sirf teeno pending status; DONE yahan nahi dikhega
-    (mode === "paid" || STATUSES.includes(r.status)) && (!f || r.status === f) &&
+    (mode === "paid" || STATUSES.includes(r.status)) &&
+    (!pf || calc(r, "pay_status") === pf) &&
     [r.bill_no, r.order_no, r.client, r.contact, r.remarks].join(" ").toLowerCase().includes(q));
   // Bill date ke hisab se sort: ek mahine ki saari bills saath, phir agla mahina
   const dir = $("sort").value === "desc" ? -1 : 1;
@@ -272,6 +276,7 @@ function render() {
     }
     tr.append(actions);
     COLS.forEach(([key, , type], i) => {
+      if (HIDDEN_COLS.includes(key)) return;
       const cls = [];
       if (i === 0) cls.push("c2");
       if (type === "client" || type === "log") cls.push(type);
@@ -288,6 +293,9 @@ function render() {
         td.append(c);
       } else if (key === "status") {
         td.append(el("span", { className: "chip " + (CHIP[r.status] || ""), textContent: r.status ?? "" }));
+      } else if (key === "pay_status") {
+        const v = calc(r, key);
+        td.append(el("span", { className: "chip " + (v === "Payment Received" ? "DONE" : v ? "PYMN" : ""), textContent: v }));
       } else if (key === "pending") {
         const v = calc(r, key);
         td.textContent = v === "" || v === "Nil" ? v : fmt(Number(v));
@@ -439,7 +447,7 @@ function show(loggedIn) {
 }
 
 const headRow = el("tr");
-["Action", ...COLS.map(c => c[1])].forEach((t, i) => headRow.append(el("th", { textContent: t, className: i === 0 ? "c1" : i === 1 ? "c2" : "" })));
+["Action", ...COLS.filter(c => !HIDDEN_COLS.includes(c[0])).map(c => c[1])].forEach((t, i) => headRow.append(el("th", { textContent: t, className: i === 0 ? "c1" : i === 1 ? "c2" : "" })));
 $("head").append(headRow);
 
 $("login").onsubmit = async e => {
@@ -452,7 +460,7 @@ $("refresh").onclick = refresh;
 $("add").onclick = () => openEdit(null);
 $("pasteBtn").onclick = () => $("pasteDlg").showModal();
 $("closePaste").onclick = () => $("pasteDlg").close();
-$("filter").onchange = render;
+$("payFilter").onchange = render;
 $("sort").onchange = render;
 $("paidBtn").onclick = () => { mode = mode === "paid" ? "open" : "paid"; render(); };
 $("showDel").onchange = load;
