@@ -63,6 +63,12 @@
   .grid label{display:flex;flex-direction:column;gap:3px;font-weight:600;color:#444}
   .grid input,.grid select{width:100%}
   textarea{width:100%;height:180px;margin:6px 0}
+  .mini{padding:2px 8px;font-size:11px}
+  #repDlg table{width:100%;white-space:normal}
+  #repDlg th{position:static}
+  #repDlg tbody tr.per{cursor:pointer}
+  #repDlg td.detail{text-align:left;white-space:pre-line;font-size:11px}
+  .repWrap{max-height:55vh;overflow:auto;margin:8px 0}
   [hidden]{display:none!important}
 </style>
 </head>
@@ -94,6 +100,8 @@
     <button id="importBtn" class="ghost">Import CSV</button>
     <input id="csvFile" type="file" accept=".csv,text/csv" hidden>
     <button id="exportBtn" class="ghost">Export CSV</button>
+    <button id="repBtn" class="ghost">📊 Delivery Report</button>
+    <button id="payRepBtn" class="ghost">💰 Payment Report</button>
     <button id="refresh" class="ghost">Refresh</button>
     <button id="logout" class="ghost">Logout</button>
     <div id="count" class="sum"></div>
@@ -114,6 +122,21 @@
   <p>Google Sheet mein data wali rows (column A se AH tak, bina heading) copy karke yahan paste karein.</p>
   <textarea id="pasteText"></textarea>
   <div class="bar"><button id="doImport">Import</button><button id="closePaste">Cancel</button></div>
+</dialog>
+
+<dialog id="repDlg">
+  <div class="bar">
+    <h1 id="repTitle">Delivery Report</h1>
+    <button id="repWeek">One Week</button>
+    <button id="repMonth" class="ghost">One Month</button>
+    <button id="repClose" class="ghost">Close</button>
+  </div>
+  <div id="repNow" class="bar" style="margin-top:8px"></div>
+  <div class="repWrap"><table>
+    <thead><tr><th id="repHead">Week</th><th id="repTotal">Total Delivery</th><th>On Time</th><th>Delay</th><th>Plan date nahi</th><th id="repPend">Delivery Baaki</th><th>On Time %</th></tr></thead>
+    <tbody id="repBody"></tbody>
+  </table></div>
+  <div>Kisi line par click karke us period ke bills dekhein.</div>
 </dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -155,7 +178,7 @@ const OPTIONS = {
 let PARTY_DAYS = {};
 
 // Table mein seedha bharne wale columns
-const INLINE = ["bill_date2","bill_amt","party_days","del_status","contact","contact_details","remarks","del_act","conf_act","docs_act",
+const INLINE = ["bill_date2","bill_amt","party_days","contact","contact_details","remarks","conf_act","docs_act",
   "f1_act","f2_act","days","f3_act","recd_amt","comp_status"];
 
 const $ = id => document.getElementById(id);
@@ -166,6 +189,30 @@ const toISO = v => { const m = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/.exec(v || 
 const toDMY = v => v ? v.split("-").reverse().join("/") : null;
 const num = v => { const n = parseFloat(String(v ?? "").replace(/[,₹\s]/g, "")); return isNaN(n) ? null : n; };
 const now = () => { const d = new Date(), p = n => String(n).padStart(2,"0"); return `${p(d.getDate())}/${p(d.getMonth()+1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+
+// ---------- Delivery: Act date aur Status apne aap ----------
+// Kisi bhi format ki date ko YYYY-MM-DD banata hai (compare karne ke liye)
+const dayOf = v => toISO(toDate(String(v ?? "").trim()));
+// Act <= Pln to On Time, warna Delay. Pln date na ho to purana status rehta hai
+function delStatus(r) {
+  const act = dayOf(r.del_act), pln = dayOf(r.del_pln);
+  if (!act) return null;
+  if (!pln) return r.del_status || null;
+  return act <= pln ? "On Time Delivery" : "Delay Delivery";
+}
+// "Delivered" dabate hi aaj ki date aur status save; undo par dono khali
+function setDelivery(r, date) {
+  update(r, { del_act: date, del_status: delStatus({ ...r, del_act: date }) });
+}
+
+// ---------- Payment: AG (Completion Date) <= 1st Follow up Pln to On Time ----------
+// Payment tabhi poori maani jayegi jab Completion Date ho, "Hold" na ho aur paisa baaki na ho
+const payDate = r => r.comp_status !== "Hold" && ["Nil", ""].includes(calc(r, "pending")) ? dayOf(r.comp_date) : "";
+function payTiming(r) {
+  const act = payDate(r), pln = dayOf(calc(r, "f1_pln"));
+  if (!act || !pln) return "";
+  return act <= pln ? "On Time Payment" : "Delay Payment";
+}
 
 // Pln dates working days mein: Sunday aur HOLIDAYS chhod kar (sheet jaisa).
 // Seedhe calendar din chahiye to SKIP_SUNDAY = false aur HOLIDAYS = [] karein.
@@ -197,7 +244,7 @@ function calc(r, key) {
   if (key === "conf_pln") return addDays(bill, 5);
   if (key === "docs_pln") return addDays(bill, 7);
   if (days == null) return "";
-  if (key === "f1_pln") return addDays(bill, days - 7);
+  if (key === "f1_pln") return addDays(bill, days);
   if (key === "f2_pln") return addDays(bill, days - 2);
   return addDays(bill, days + extra - 2);
 }
@@ -214,7 +261,7 @@ function control(type, value) {
     c.value = value ?? "";
     const paint = () => { c.className = TONE(c.value); };
     paint(); c.addEventListener("change", paint);
-  } else if (type === "date") {
+  } else if (type === "date" && (!value || toISO(value))) {
     c = el("input", { type: "date", value: toISO(value) });
   } else {
     c = el("input", { type: type === "num" ? "number" : "text", value: value ?? "" });
@@ -230,14 +277,18 @@ let view = [];
 const PAID = "Received full Payment";
 let mode = "open";   // "open" = baaki bills, "paid" = Full Payment wali bills
 
-const read = (type, c) => type === "date" ? toDMY(c.value) : type === "num" ? num(c.value) : c.value.trim() || null;
+// Full Payment list mein tabhi, jab status laga ho AUR paisa baaki na ho
+const isPaid = r => r.comp_status === PAID && ["Nil", ""].includes(calc(r, "pending"));
+
+const read = (type, c) => type === "date" && c.type === "date" ? toDMY(c.value) : type === "num" ? num(c.value) : c.value.trim() || null;
 
 async function update(r, patch) {
   const { data, error } = await db.from(TABLE).update(patch).eq("id", r.id).select();
   if (error || !data.length) { alert("Save nahi hua: " + (error?.message || "permission nahi hai")); }
   else {
     Object.assign(r, data[0]);
-    if (patch.comp_status === PAID && mode === "open") flash("Bill " + r.bill_no + " Full Payment list mein chali gayi.");
+    if (patch.comp_status === PAID) flash("Bill " + r.bill_no + (isPaid(r) ? " Full Payment list mein hai."
+      : " ka paisa baaki hai, isliye main list mein hi rahega."));
   }
   render();
 }
@@ -245,9 +296,7 @@ function flash(t) { $("msg").textContent = t; setTimeout(() => { if ($("msg").te
 
 function render() {
   const pf = $("payFilter").value, q = $("search").value.toLowerCase();
-  const list = rows.filter(r => (mode === "paid") === (r.comp_status === PAID) &&
-    // Baaki list mein sirf teeno pending status; DONE yahan nahi dikhega
-    (mode === "paid" || STATUSES.includes(r.status)) &&
+  const list = rows.filter(r => (q !== "" || (mode === "paid") === isPaid(r)) &&   // search mein dono list
     (!pf || calc(r, "pay_status") === pf) &&
     [r.bill_no, r.order_no, r.client, r.contact, r.remarks].join(" ").toLowerCase().includes(q));
   // Bill date ke hisab se sort: ek mahine ki saari bills saath, phir agla mahina
@@ -284,7 +333,19 @@ function render() {
       if (type === "client" || type === "log") cls.push(type);
       if (type === "num" || key === "pending" || key === "pct") cls.push("num");
       const td = el("td", { className: cls.join(" ") });
-      if (INLINE.includes(key) && !r.deleted) {
+      if (key === "del_act") {
+        if (r.del_act) {
+          td.append(r.del_act + " ");
+          if (!r.deleted) td.append(el("button", { className: "danger mini", textContent: "✕", title: "Galti se laga ho to hatayein",
+            onclick: () => { if (confirm("Bill " + r.bill_no + " ki Delivery Act date hata dein?")) setDelivery(r, null); } }));
+        } else if (!r.deleted) {
+          td.append(el("button", { className: "ghost mini", textContent: "✔ Delivered",
+            onclick: () => { if (confirm("Bill " + r.bill_no + " aaj deliver hua?")) setDelivery(r, now().slice(0, 10)); } }));
+        }
+      } else if (key === "del_status") {
+        const v = delStatus(r);
+        td.append(el("span", { className: "chip " + (v === "On Time Delivery" ? "DONE" : v ? "PYMN" : ""), textContent: v ?? "" }));
+      } else if (INLINE.includes(key) && !r.deleted) {
         const c = control(type, r[key]);
         c.onchange = () => {
           const patch = { [key]: read(type, c) };
@@ -309,12 +370,15 @@ function render() {
       }
       tr.append(td);
     });
+    const timing = payTiming(r), last = el("td");
+    last.append(el("span", { className: "chip " + (timing === "On Time Payment" ? "DONE" : timing ? "PYMN" : ""), textContent: timing }));
+    tr.append(last);
     return tr;
   }));
 
   const alive = rows.filter(r => !r.deleted);
-  const paidN = alive.filter(r => r.comp_status === PAID).length;
-  const openN = alive.filter(r => r.comp_status !== PAID && STATUSES.includes(r.status)).length;
+  const paidN = alive.filter(isPaid).length;
+  const openN = alive.filter(r => !isPaid(r)).length;
   $("paidBtn").textContent = mode === "paid" ? "← Baaki bills (" + openN + ")" : "✔ Full Payment (" + paidN + ")";
   $("paidBtn").className = mode === "paid" ? "on" : "ghost";
   $("appTitle").textContent = mode === "paid" ? "CRM FMS · Full Payment" : "CRM FMS";
@@ -330,8 +394,8 @@ function render() {
 
 function exportCsv() {
   const esc = v => { let t = String(v ?? ""); if (/^[=+@-]/.test(t) && isNaN(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
-  const head = COLS.map(c => esc(c[1])).join(",");
-  const lines = view.map(r => COLS.map(([k, , t]) => esc(t === "calc" ? calc(r, k) : r[k])).join(","));
+  const head = COLS.map(c => esc(c[1])).concat(esc("Payment On Time / Delay")).join(",");
+  const lines = view.map(r => COLS.map(([k, , t]) => esc(t === "calc" ? calc(r, k) : k === "del_status" ? delStatus(r) : r[k])).concat(esc(payTiming(r))).join(","));
   const blob = new Blob(["\ufeff" + [head, ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
   const a = el("a", { href: URL.createObjectURL(blob), download: "crm-" + new Date().toISOString().slice(0, 10) + ".csv" });
   document.body.append(a); a.click(); a.remove();
@@ -393,12 +457,25 @@ function mapHeader(header) {
   return map;
 }
 
+// "CRM FMS - Crm" sheet ki CSV: headings (Pln, Act, Status) baar baar aati hain,
+// isliye column uski jagah (A = 0) se pehchante hain
+const SHEET_MAP = { bill_no:0, bill_date:1, order_no:2, order_date:3, client:4, bill_amt:5, party_days:8, contact:10,
+  contact_details:11, remarks:12, del_pln:13, del_act:14, del_status:16, conf_act:19, docs_act:21, f1_act:23, f2_act:25,
+  days:26, f3_act:28, recd_at:29, recd_amt:30, comp_date:31, comp_status:32 };
+// Ye column sheet ke hisab wale hain, app inhe khud nikalta hai (ya field nahi hai)
+const SHEET_SKIP = [6,7,9,15,17,18,20,22,24,27];
+function isSheetCsv(h) {
+  const t = i => (h[i] || "").trim().toLowerCase();
+  return t(13) === "pln" && t(14) === "act" && t(16) === "status" && t(30) === "recd amt" && t(32) === "status";
+}
+
 function csvRecords(text) {
   const [header, ...lines] = parseCsv(text);
-  const map = header ? mapHeader(header) : {};
+  const sheet = !!header && isSheetCsv(header);
+  const map = sheet ? SHEET_MAP : header ? mapHeader(header) : {};
   if (!("bill_no" in map)) throw new Error('CSV ki pehli line mein "Bill No" heading nahi mili.');
   const found = new Map();
-  let noBill = 0, otherStatus = 0;
+  let noBill = 0, repeat = 0;
   lines.forEach(cells => {
     const rec = {};
     COLS.forEach(([key, , type]) => {
@@ -410,38 +487,50 @@ function csvRecords(text) {
     });
     if (!rec.bill_no) { noBill++; return; }
     rec.status = (rec.status || "PYMN PENDING").toUpperCase();   // khali status = PYMN PENDING
-    if (!STATUSES.includes(rec.status) && rec.comp_status !== PAID) { otherStatus++; return; }
+    if (found.has(rec.bill_no)) repeat++;
     found.set(rec.bill_no, rec);   // same Bill No do baar ho to aakhri wali
   });
-  return { records: [...found.values()], noBill, otherStatus };
+  // CSV ke wo column jinki heading pehchani nahi gayi
+  const used = new Set(Object.values(map));
+  const unknown = header.filter((h, i) => h.trim() && h.trim() !== "Payment On Time / Delay" && !used.has(i) && !(sheet && SHEET_SKIP.includes(i))).map(h => h.trim());
+  return { records: [...found.values()], noBill, repeat, unknown };
 }
 
 async function importCsv(file) {
   const btn = $("importBtn");
   btn.disabled = true; btn.textContent = "Importing...";
   try {
-    const { records, noBill, otherStatus } = csvRecords(await file.text());
+    const { records, noBill, repeat, unknown } = csvRecords(await file.text());
     // Database ke saare Bill No (deleted wale bhi), taaki purana data overwrite na ho
-    const old = new Set();
+    const old = new Map();   // bill_no (bina space) -> database ki row
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await db.from(TABLE).select("bill_no").order("id").range(from, from + 999);
+      const { data, error } = await db.from(TABLE).select("bill_no,deleted").order("id").range(from, from + 999);
       if (error) throw error;
-      data.forEach(r => old.add(String(r.bill_no).trim()));
+      data.forEach(r => old.set(String(r.bill_no).trim(), r));
       if (data.length < 1000) break;
     }
     const fresh = records.filter(r => !old.has(r.bill_no));
-    const skipped = "Pehle se maujood: " + (records.length - fresh.length) +
-      "\nBill No khali: " + noBill + "\nDusra status (DONE wagairah): " + otherStatus;
-    if (!fresh.length) return alert("CSV mein koi naya bill nahi mila.\n\n" + skipped);
-    if (!confirm(fresh.length + " naye bill import karein?\n\n" + skipped)) return;
+    // Delete kiye hue bill: CSV ki poori row purane data ke upar likhi jayegi
+    const gone = records.filter(r => old.get(r.bill_no)?.deleted)
+      .map(r => ({ ...r, bill_no: old.get(r.bill_no).bill_no, deleted: false }));
+    const skipped = "Web mein pehle se (badlenge nahi): " + (records.length - fresh.length - gone.length) +
+      "\nCSV mein Bill No do baar: " + repeat + "\nBill No khali (import nahi honge): " + noBill +
+      (unknown.length ? "\n\nIn column ki heading nahi mili, ye import NAHI honge:\n" + unknown.join(", ") : "");
+    if (!fresh.length && !gone.length) return alert("CSV ke saare Bill No web mein pehle se hain.\n\n" + skipped);
+    if (!confirm(fresh.length + " naye bill import honge\n" + gone.length + " delete kiye hue bill CSV ke data se wapas aayenge\n\n" + skipped)) return;
     let added = 0;
-    for (let i = 0; i < fresh.length; i += 500) {
-      const { data, error } = await db.from(TABLE)
-        .upsert(fresh.slice(i, i + 500), { onConflict: "bill_no", ignoreDuplicates: true }).select("bill_no");
-      if (error) throw new Error(error.message + (added ? " (" + added + " bill pehle hi add ho chuke hain)" : ""));
-      added += data.length;
-    }
-    if (await load()) flash(added + " naye bill CSV se import hue.");
+    const save = async (list, keepOld) => {
+      for (let i = 0; i < list.length; i += 500) {
+        const { data, error } = await db.from(TABLE)
+          .upsert(list.slice(i, i + 500), { onConflict: "bill_no", ignoreDuplicates: keepOld }).select("bill_no");
+        if (error) throw new Error(error.message + (added ? " (" + added + " bill pehle hi save ho chuke hain)" : ""));
+        added += data.length;
+      }
+    };
+    await save(fresh, true);
+    const newCount = added;
+    await save(gone, false);
+    if (await load()) flash(newCount + " naye bill import hue, " + (added - newCount) + " wapas aaye.");
   } catch (e) {
     alert("Import error: " + e.message);
     load();
@@ -453,8 +542,7 @@ async function importCsv(file) {
 async function load() {
   const all = [];
   for (let from = 0; ; from += 1000) {
-    let q = db.from(TABLE).select("*")
-      .or(`status.in.(${STATUSES.map(s => '"' + s + '"').join(",")}),comp_status.eq."${PAID}"`);
+    let q = db.from(TABLE).select("*");
     if (!$("showDel").checked) q = q.eq("deleted", false);
     const { data, error } = await q.order("id").range(from, from + 999);
     if (error) { $("msg").textContent = "Error: " + error.message; return false; }
@@ -492,9 +580,12 @@ async function refresh() {
   btn.disabled = false; btn.textContent = "Refresh";
 }
 
+// Delivery Act / Status aur Completion Date apne aap bharte hain, form mein nahi aate
+const isEditable = c => !["calc","log"].includes(c[2]) && !["comp_date","del_act","del_status"].includes(c[0]);
+
 function openEdit(r) {
   editing = r;
-  $("fields").replaceChildren(...COLS.filter(c => !["calc","log"].includes(c[2]) && c[0] !== "comp_date").map(([key, title, type]) => {
+  $("fields").replaceChildren(...COLS.filter(isEditable).map(([key, title, type]) => {
     const label = el("label", { textContent: title });
     const c = control(type, r ? r[key] : key === "status" ? STATUSES[0] : null);
     c.name = key;
@@ -509,7 +600,7 @@ function openEdit(r) {
 $("editDlg").addEventListener("close", async () => {
   if ($("editDlg").returnValue !== "save") return;
   const patch = {};
-  COLS.filter(c => !["calc","log"].includes(c[2]) && c[0] !== "comp_date").forEach(([key, , type]) => {
+  COLS.filter(isEditable).forEach(([key, , type]) => {
     const c = $("editForm").elements[key];
     // Date picker khali ho par purani value text ho to use na mitayein
     if (type === "date" && !c.value && editing?.[key] && !toISO(editing[key])) return;
@@ -517,6 +608,8 @@ $("editDlg").addEventListener("close", async () => {
   });
   if (patch.recd_amt !== (editing?.recd_amt ?? null)) patch.recd_at = addLog(editing?.recd_at, patch.recd_amt);
   if (patch.comp_status !== (editing?.comp_status ?? null)) patch.comp_date = patch.comp_status ? now().slice(0, 10) : null;
+  // Delivery Pln badle to status dobara nikle
+  if (editing?.del_act) patch.del_status = delStatus({ ...editing, ...patch });
   if (editing) return update(editing, patch);
   const { error } = await db.from(TABLE).insert(patch);
   if (error) alert("Save nahi hua: " + error.message); else load();
@@ -555,6 +648,107 @@ $("doImport").onclick = async () => {
   $("pasteText").value = ""; $("pasteDlg").close(); load();
 };
 
+// ---------- Delivery Report (week / month) ----------
+let repMode = "week", repType = "del", repRows = [];
+const dmy = iso => iso.split("-").reverse().join("/");
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+
+// Week = Monday se Sunday, Month = 1 se aakhri date
+function period(iso) {
+  if (repMode === "month") return { key: iso.slice(0, 7), label: MONTHS[+iso.slice(5, 7) - 1] + " " + iso.slice(0, 4) };
+  const d = new Date(iso + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+  const start = d.toISOString().slice(0, 10);
+  d.setUTCDate(d.getUTCDate() + 6);
+  return { key: start, label: dmy(start) + " - " + dmy(d.toISOString().slice(0, 10)) };
+}
+
+const blank = label => ({ label, total: 0, on: 0, late: 0, unknown: 0, pending: 0, bills: [] });
+
+function renderReport() {
+  const groups = new Map(), noDate = blank((repType === "pay" ? "Payment" : "Delivery") + " date nahi hai");
+  const group = iso => {
+    const p = period(iso);
+    if (!groups.has(p.key)) groups.set(p.key, { ...p, ...blank(p.label) });
+    return groups.get(p.key);
+  };
+  const pay = repType === "pay";
+  const word = pay ? "Payment" : "Delivery";
+  // Ho gaya to Act date wale period mein, baaki hai to Pln date wale mein
+  repRows.forEach(r => {
+    const act = pay ? payDate(r) : dayOf(r.del_act);
+    const plnText = (pay ? calc(r, "f1_pln") : r.del_pln) || "";
+    const st = pay ? payTiming(r) : delStatus(r);
+    const date = act || dayOf(plnText);
+    const g = date ? group(date) : noDate;
+    if (!act) g.pending++;
+    else {
+      g.total++;
+      if (st && st.startsWith("On Time")) g.on++; else if (st && st.startsWith("Delay")) g.late++; else g.unknown++;
+    }
+    g.bills.push(r.bill_no + " | " + (r.client || "-") + " | Pln " + (plnText || "-") + " | Act " + ((pay ? act && r.comp_date : r.del_act) || "-") +
+      " | " + (act ? st || "Plan date nahi" : word + " Baaki"));
+  });
+  // Beech ke khali week / month bhi 0 ke saath dikhein
+  const today = toISO(now().slice(0, 10));
+  group(today);
+  const keys = [...groups.keys()].sort(), last = keys[keys.length - 1];
+  const d = new Date((repMode === "week" ? keys[0] : keys[0] + "-01") + "T00:00:00Z");
+  for (let i = 0; i < 600; i++) {
+    const iso = d.toISOString().slice(0, 10);
+    if (period(iso).key > last) break;
+    group(iso);
+    if (repMode === "week") d.setUTCDate(d.getUTCDate() + 7); else d.setUTCMonth(d.getUTCMonth() + 1);
+  }
+  const pct = g => g.on + g.late ? Math.round(g.on / (g.on + g.late) * 100) + "%" : "-";
+
+  const week = repMode === "week";
+  $("repTitle").textContent = word + " Report";
+  $("repTotal").textContent = "Total " + word;
+  $("repPend").textContent = word + " Baaki";
+  $("repHead").textContent = week ? "Week (Mon - Sun)" : "Month";
+  $("repWeek").className = week ? "" : "ghost";
+  $("repMonth").className = week ? "ghost" : "";
+
+  // Upar: is week / is month ka hisab
+  const cur = groups.get(period(today).key);
+  $("repNow").replaceChildren(...[
+    (week ? "Is week" : "Is month") + ": " + cur.total + " " + word.toLowerCase(),
+    "On Time " + cur.on, "Delay " + cur.late, "Baaki " + cur.pending, "On Time " + pct(cur)
+  ].map(t => el("span", { className: "pill", textContent: t })));
+
+  const out = [];
+  const list = [...groups.values()].sort((a, b) => b.key.localeCompare(a.key));
+  if (noDate.pending) list.push(noDate);
+  list.forEach(g => {
+    const tr = el("tr", { className: "per" });
+    [g.label, g.total, g.on, g.late, g.unknown, g.pending, pct(g)].forEach(v => tr.append(el("td", { textContent: v })));
+    const more = el("tr", { hidden: true });
+    more.append(el("td", { className: "detail", colSpan: 7, textContent: g.bills.join("\n") || "Koi bill nahi" }));
+    tr.onclick = () => { more.hidden = !more.hidden; };
+    out.push(tr, more);
+  });
+  $("repBody").replaceChildren(...out);
+}
+
+// Report sab bills se banti hai (DONE aur Full Payment wale bhi), deleted chhod kar
+async function openReport(type) {
+  const all = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from(TABLE).select("*")
+      .eq("deleted", false).order("id").range(from, from + 999);
+    if (error) return alert("Report nahi bani: " + error.message);
+    all.push(...data);
+    if (data.length < 1000) break;
+  }
+  // Party days khali ho to company ke hisab se (1st Follow up Pln ke liye)
+  all.forEach(r => { if (!r.party_days && r.client) r.party_days = PARTY_DAYS[r.client.trim().toLowerCase()]; });
+  repRows = all;
+  repType = type;
+  renderReport();
+  $("repDlg").showModal();
+}
+
 function show(loggedIn) {
   $("login").hidden = loggedIn;
   $("app").hidden = !loggedIn;
@@ -563,6 +757,7 @@ function show(loggedIn) {
 
 const headRow = el("tr");
 ["Action", ...COLS.filter(c => !HIDDEN_COLS.includes(c[0])).map(c => c[1])].forEach((t, i) => headRow.append(el("th", { textContent: t, className: i === 0 ? "c1" : i === 1 ? "c2" : "" })));
+headRow.append(el("th", { textContent: "Payment On Time / Delay" }));
 $("head").append(headRow);
 
 $("login").onsubmit = async e => {
@@ -580,6 +775,11 @@ $("sort").onchange = render;
 $("paidBtn").onclick = () => { mode = mode === "paid" ? "open" : "paid"; render(); };
 $("showDel").onchange = load;
 $("exportBtn").onclick = exportCsv;
+$("repBtn").onclick = () => openReport("del");
+$("payRepBtn").onclick = () => openReport("pay");
+$("repClose").onclick = () => $("repDlg").close();
+$("repWeek").onclick = () => { repMode = "week"; renderReport(); };
+$("repMonth").onclick = () => { repMode = "month"; renderReport(); };
 $("importBtn").onclick = () => $("csvFile").click();
 $("csvFile").onchange = e => {
   const file = e.target.files[0];
