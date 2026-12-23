@@ -232,6 +232,8 @@ function addDays(dmy, n) {
 }
 
 function calc(r, key) {
+  // Haath se badli ya delete ki hui Pln date (pln_edit column) pehle
+  if (key.endsWith("_pln") && r.pln_edit && key in r.pln_edit) return r.pln_edit[key];
   if (key === "pending") {
     if (r.bill_amt == null) return "";
     const p = Math.round((r.bill_amt - (r.recd_amt || 0)) * 100) / 100;
@@ -276,6 +278,45 @@ const fmt = n => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFr
 let view = [];
 const PAID = "Received full Payment";
 let mode = "open";   // "open" = baaki bills, "paid" = Full Payment wali bills
+
+// Saal type karte waqt (0002, 0020...) save na ho
+const typing = c => c.type === "date" && c.value !== "" && c.value < "2000";
+
+// Pln date: badal sakte hain, ✕ se delete, ↺ se wapas apne aap wali
+function plnCell(r, key) {
+  const direct = key === "del_pln";   // Delivery Pln ka apna column hai, baaki app nikalta hai
+  const value = direct ? r.del_pln : calc(r, key);
+  const save = v => {
+    if (direct) {
+      const patch = { del_pln: v };
+      if (r.del_act) patch.del_status = v ? delStatus({ ...r, del_pln: v }) : null;
+      return update(r, patch);
+    }
+    const edit = { ...r.pln_edit };
+    if (v === undefined) delete edit[key]; else edit[key] = v ?? "";
+    update(r, { pln_edit: edit });
+  };
+  const shown = value && !dayOf(value) ? value : value ? toDMY(dayOf(value)) : "";
+  const c = control("date", shown);
+  c.onchange = () => { if (!typing(c)) save(read("date", c)); };
+  const out = [c];
+  if (value) out.push(el("button", { className: "danger mini", textContent: "✕", title: "Pln date delete karein",
+    onclick: () => { if (confirm("Bill " + r.bill_no + " ki ye Pln date delete karein?")) save(null); } }));
+  if (!direct && r.pln_edit && key in r.pln_edit) out.push(el("button", { className: "ghost mini", textContent: "↺",
+    title: "Apne aap wali date wapas laayein", onclick: () => save(undefined) }));
+  return out;
+}
+
+// Payment Recd Date Time: har entry ke saath ✕
+function logCell(r) {
+  const lines = (r.recd_at || "").split("\n").filter(Boolean);
+  return lines.map((line, i) => {
+    const row = el("div", { textContent: line + " " });
+    if (!r.deleted) row.append(el("button", { className: "danger mini", textContent: "✕", title: "Ye entry delete karein",
+      onclick: () => { if (confirm("Ye entry delete karein?\n" + line)) update(r, { recd_at: lines.filter((_, j) => j !== i).join("\n") || null }); } }));
+    return row;
+  });
+}
 
 // Full Payment list mein tabhi, jab status laga ho AUR paisa baaki na ho
 const isPaid = r => r.comp_status === PAID && ["Nil", ""].includes(calc(r, "pending"));
@@ -333,7 +374,11 @@ function render() {
       if (type === "client" || type === "log") cls.push(type);
       if (type === "num" || key === "pending" || key === "pct") cls.push("num");
       const td = el("td", { className: cls.join(" ") });
-      if (key === "del_act") {
+      if (key.endsWith("_pln") && !r.deleted) {
+        td.append(...plnCell(r, key));
+      } else if (key === "recd_at") {
+        td.append(...logCell(r));
+      } else if (key === "del_act") {
         if (r.del_act) {
           td.append(r.del_act + " ");
           if (!r.deleted) td.append(el("button", { className: "danger mini", textContent: "✕", title: "Galti se laga ho to hatayein",
@@ -348,6 +393,7 @@ function render() {
       } else if (INLINE.includes(key) && !r.deleted) {
         const c = control(type, r[key]);
         c.onchange = () => {
+          if (typing(c)) return;
           const patch = { [key]: read(type, c) };
           if (key === "recd_amt") patch.recd_at = addLog(r.recd_at, patch.recd_amt);
           if (key === "comp_status") patch.comp_date = patch.comp_status ? now().slice(0, 10) : null;
@@ -512,7 +558,7 @@ async function importCsv(file) {
     const fresh = records.filter(r => !old.has(r.bill_no));
     // Delete kiye hue bill: CSV ki poori row purane data ke upar likhi jayegi
     const gone = records.filter(r => old.get(r.bill_no)?.deleted)
-      .map(r => ({ ...r, bill_no: old.get(r.bill_no).bill_no, deleted: false }));
+      .map(r => ({ ...r, bill_no: old.get(r.bill_no).bill_no, deleted: false, pln_edit: null }));
     const skipped = "Web mein pehle se (badlenge nahi): " + (records.length - fresh.length - gone.length) +
       "\nCSV mein Bill No do baar: " + repeat + "\nBill No khali (import nahi honge): " + noBill +
       (unknown.length ? "\n\nIn column ki heading nahi mili, ye import NAHI honge:\n" + unknown.join(", ") : "");
