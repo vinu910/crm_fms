@@ -91,6 +91,8 @@
     <label class="chk"><input type="checkbox" id="showDel"> Deleted bhi dikhao</label>
     <button id="add">+ New</button>
     <button id="pasteBtn" class="ghost">Sheet se paste</button>
+    <button id="importBtn" class="ghost">Import CSV</button>
+    <input id="csvFile" type="file" accept=".csv,text/csv" hidden>
     <button id="exportBtn" class="ghost">Export CSV</button>
     <button id="refresh" class="ghost">Refresh</button>
     <button id="logout" class="ghost">Logout</button>
@@ -335,6 +337,119 @@ function exportCsv() {
   document.body.append(a); a.click(); a.remove();
 }
 
+// ---------- CSV Import ----------
+const DATE_KEYS = ["bill_date","order_date","bill_date2","del_pln","del_act","conf_act","docs_act","f1_act","f2_act","f3_act","comp_date"];
+
+// Quotes, comma aur cell ke andar nayi line wali CSV bhi sahi padhta hai
+function parseCsv(text) {
+  text = text.replace(/^\ufeff/, "");
+  const first = text.split(/\r?\n/, 1)[0];
+  const sep = first.includes("\t") ? "\t" : first.split(";").length > first.split(",").length ? ";" : ",";
+  const out = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (text[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = false;
+    } else if (ch === '"' && cell === "") quoted = true;
+    else if (ch === sep) { row.push(cell); cell = ""; }
+    else if (ch === "\n") { row.push(cell); out.push(row); row = []; cell = ""; }
+    else if (ch !== "\r") cell += ch;
+  }
+  if (cell !== "" || row.length) { row.push(cell); out.push(row); }
+  return out.filter(r => r.some(c => c.trim() !== ""));
+}
+
+// Har date ko DD/MM/YYYY banata hai; samajh na aaye to text waisa hi rehta hai
+function toDate(v) {
+  const months = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+  let d, m, y, x;
+  if ((x = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(v))) [, y, m, d] = x;
+  else if ((x = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})$/.exec(v))) [, d, m, y] = x;
+  else if ((x = /^(\d{1,2})[ -]([A-Za-z]{3})[A-Za-z]*[ -](\d{4}|\d{2})$/.exec(v))) { [, d, m, y] = x; m = months.indexOf(m.toLowerCase()) + 1; }
+  else return v;
+  if (+m < 1 || +m > 12 || +d < 1 || +d > 31) return v;
+  if (String(y).length === 2) y = "20" + y;
+  return `${String(d).padStart(2,"0")}/${String(m).padStart(2,"0")}/${y}`;
+}
+
+// CSV ki heading se column pehchanta hai (column ka order kuch bhi ho sakta hai)
+function mapHeader(header) {
+  const clean = s => s.trim().replace(/\s+/g, " ");
+  const head = header.map(clean);
+  const map = {};
+  // pehle bilkul same heading ("BILL DATE" aur "Bill Date" alag columns hain)
+  COLS.forEach(([key, title]) => { const i = head.indexOf(clean(title)); if (i >= 0) map[key] = i; });
+  // phir capital/small ka farq chhod kar, sirf jahan confusion na ho
+  const low = head.map(h => h.toLowerCase());
+  COLS.forEach(([key, title]) => {
+    const t = clean(title).toLowerCase();
+    if (key in map || COLS.filter(c => clean(c[1]).toLowerCase() === t).length > 1) return;
+    const i = low.indexOf(t);
+    if (i >= 0) map[key] = i;
+  });
+  return map;
+}
+
+function csvRecords(text) {
+  const [header, ...lines] = parseCsv(text);
+  const map = header ? mapHeader(header) : {};
+  if (!("bill_no" in map)) throw new Error('CSV ki pehli line mein "Bill No" heading nahi mili.');
+  const found = new Map();
+  let noBill = 0, otherStatus = 0;
+  lines.forEach(cells => {
+    const rec = {};
+    COLS.forEach(([key, , type]) => {
+      if (type === "calc" || !(key in map)) return;
+      let v = (cells[map[key]] ?? "").trim().replace(/^'(?=[=+@-])/, "");
+      if (key === "bill_amt" || key === "recd_amt") v = num(v);
+      else if (DATE_KEYS.includes(key)) v = toDate(v);
+      rec[key] = v === "" ? null : v;
+    });
+    if (!rec.bill_no) { noBill++; return; }
+    rec.status = (rec.status || "PYMN PENDING").toUpperCase();   // khali status = PYMN PENDING
+    if (!STATUSES.includes(rec.status) && rec.comp_status !== PAID) { otherStatus++; return; }
+    found.set(rec.bill_no, rec);   // same Bill No do baar ho to aakhri wali
+  });
+  return { records: [...found.values()], noBill, otherStatus };
+}
+
+async function importCsv(file) {
+  const btn = $("importBtn");
+  btn.disabled = true; btn.textContent = "Importing...";
+  try {
+    const { records, noBill, otherStatus } = csvRecords(await file.text());
+    // Database ke saare Bill No (deleted wale bhi), taaki purana data overwrite na ho
+    const old = new Set();
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db.from(TABLE).select("bill_no").order("id").range(from, from + 999);
+      if (error) throw error;
+      data.forEach(r => old.add(String(r.bill_no).trim()));
+      if (data.length < 1000) break;
+    }
+    const fresh = records.filter(r => !old.has(r.bill_no));
+    const skipped = "Pehle se maujood: " + (records.length - fresh.length) +
+      "\nBill No khali: " + noBill + "\nDusra status (DONE wagairah): " + otherStatus;
+    if (!fresh.length) return alert("CSV mein koi naya bill nahi mila.\n\n" + skipped);
+    if (!confirm(fresh.length + " naye bill import karein?\n\n" + skipped)) return;
+    let added = 0;
+    for (let i = 0; i < fresh.length; i += 500) {
+      const { data, error } = await db.from(TABLE)
+        .upsert(fresh.slice(i, i + 500), { onConflict: "bill_no", ignoreDuplicates: true }).select("bill_no");
+      if (error) throw new Error(error.message + (added ? " (" + added + " bill pehle hi add ho chuke hain)" : ""));
+      added += data.length;
+    }
+    if (await load()) flash(added + " naye bill CSV se import hue.");
+  } catch (e) {
+    alert("Import error: " + e.message);
+    load();
+  } finally {
+    btn.disabled = false; btn.textContent = "Import CSV";
+  }
+}
+
 async function load() {
   const all = [];
   for (let from = 0; ; from += 1000) {
@@ -465,6 +580,12 @@ $("sort").onchange = render;
 $("paidBtn").onclick = () => { mode = mode === "paid" ? "open" : "paid"; render(); };
 $("showDel").onchange = load;
 $("exportBtn").onclick = exportCsv;
+$("importBtn").onclick = () => $("csvFile").click();
+$("csvFile").onchange = e => {
+  const file = e.target.files[0];
+  e.target.value = "";   // wahi file dobara chun sakein
+  if (file) importCsv(file);
+};
 $("search").oninput = render;
 // Har 5 minute mein apne aap reload (typing ke beech nahi)
 setInterval(() => {
